@@ -5,6 +5,10 @@ if (!process.env.JWT_SECRET || !process.env.GOOGLE_CLIENT_ID) throw new Error('S
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json());
+app.use((req, res, next) => {
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  next();
+});
 app.get('/config', (req, res) => res.json({ clientId: process.env.GOOGLE_CLIENT_ID }));
 app.use('/api', require('./routes/api'));
 
