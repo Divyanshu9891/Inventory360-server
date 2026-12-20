@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inventory 360</title>
+<script src="https://accounts.google.com/gsi/client"></script>
+<style>body{font:15px system-ui;margin:auto;max-width:900px;padding:16px;background:#f3f5f4;color:#17231f}input,select,button{font:inherit;padding:8px;margin:4px}button{background:#135e4b;color:#fff;border:0;border-radius:4px}section{background:#fff;padding:12px;margin:12px 0;border-left:4px solid #e0a100;overflow-x:auto}td{padding:6px 12px;border-bottom:1px solid #ddd}</style>
+<h1>Inventory 360</h1>
+<div id="login"><div id="g"></div><p id="otpBox" hidden><input id="otp" placeholder="6-digit code"><button onclick="verify()">Verify</button></p></div>
+<main id="app" hidden>
+<section><h3>Goods in</h3><select id="product" onchange="fillParts()"></select><select id="part"></select><input id="order" placeholder="Order number"><input id="serial" placeholder="Serial number"><select id="inStatus"><option value="in_stock">Store</option><option value="pdi">Send to PDI</option></select><button onclick="goodsIn()">Get location</button></section>
+<section><h3>Move or send out</h3><input id="mSerial" placeholder="Serial number"><select id="mStatus"><option value="dispatched">Goods out</option><option value="in_stock">Passed, store it</option><option value="pdi">PDI</option><option value="replacement">Replacement</option><option value="scrap">Scrap</option></select><button onclick="moveUnit()">Move</button></section>
+<p><b id="msg" role="status"></b></p>
+<section><h3>Finished goods</h3><table id="fg"></table></section>
+<section><h3>Find stock</h3><input id="q" placeholder="Serial number (blank = all)"><button onclick="find()">Search</button><table id="units"></table></section>
+</main>
+<script>
+let token, email, products = [];
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const rows = (id, head, data) => $(id).innerHTML = [head, ...data].map(r => '<tr>' + r.map(c => `<td>${esc(c)}</td>`).join('') + '</tr>').join('');
+async function api(url, body) {
+  const r = await fetch('/api' + url, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) { alert(data.error); throw new Error(data.error); }
+  return data;
+}
+onload = async () => {
+  const { clientId } = await (await fetch('/config')).json();
+  google.accounts.id.initialize({ client_id: clientId, callback: async ({ credential }) => { email = (await api('/auth/google', { credential })).email; $('otpBox').hidden = false; } });
+  google.accounts.id.renderButton($('g'), {});
+};
+async function verify() {
+  token = (await api('/auth/verify', { email, otp: $('otp').value })).token;
+  $('login').hidden = true; $('app').hidden = false;
+  products = await api('/products');
+  $('product').innerHTML = products.map(p => `<option value="${esc(p.code)}">${esc(p.name)} (${esc(p.category)})</option>`).join('');
+  fillParts(); refresh();
+}
+function fillParts() {
+  const p = products.find(p => p.code === $('product').value);
+  $('part').innerHTML = (p?.parts || []).map(x => `<option value="${esc(x.itemCode)}">${esc(x.itemCode)} - ${esc(x.description)}</option>`).join('');
+}
+async function refresh() {
+  const d = await api('/dashboard');
+  rows('fg', ['Product','Complete sets','Parts in storage'], d.finishedGoods.map(f => [f.name, f.completeSets + (f.low ? ' (low)' : ''), f.parts.map(p => `${p.itemCode}: ${p.qty}`).join(', ')]));
+}
+async function goodsIn() {
+  const r = await api('/inbound', { productCode: $('product').value, itemCode: $('part').value, orderNo: $('order').value, serialNo: $('serial').value, status: $('inStatus').value });
+  $('msg').textContent = `Place ${r.serialNo} at ${r.placeAt}`; $('serial').value = ''; refresh();
+}
+async function moveUnit() {
+  const r = await api('/status', { serialNo: $('mSerial').value, status: $('mStatus').value });
+  $('msg').textContent = r.placeAt ? `Move ${r.serialNo} to ${r.placeAt}` : `${r.serialNo} sent out`; refresh();
+}
+async function find() {
+  const list = await api('/units?serialNo=' + encodeURIComponent($('q').value));
+  rows('units', ['Serial','Item code','Description','Order','Status','Location'], list.map(u => [u.serialNo, u.itemCode, u.description, u.orderNo, u.status, u.location?.code]));
+}
+</script>
